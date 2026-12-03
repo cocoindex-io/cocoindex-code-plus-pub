@@ -604,6 +604,7 @@ provide it; **default** = sensible default, leave alone unless noted;
 | **DB slow-statement plans** | `database.bundled.autoExplainMinDuration` | default (`5s`) | plans of statements slower than this go to the Postgres log (`auto_explain`, plan only); `""` disables — see [Postgres memory sizing](#postgres-memory-sizing) |
 | **DB JIT and slots** | `database.bundled.{jit,maxConnections}` | default (`false` / `200`) | the bundled Postgres runs with `jit=off` (PostgreSQL's JIT cost every semantic search 20–700 ms of compilation for a six-row plan) and 200 connection slots: the indexer holds up to ~70, each query-server replica up to `queryServer.dbPoolMaxSize`. On an external database set `jit=off` and `max_connections` on the instance |
 | **Query-server pool** | `queryServer.dbPoolMaxSize` | default (`32`) | Postgres connections one query-server pod may hold; a search holds one only for its statements, never during the embedding call. Keep it at or above a quarter of `maxConcurrentRequests` (the server warns below that) |
+| **Search recall** | `queryServer.searchHnswEfSearch` | default (`100`) | pgvector's `hnsw.ef_search` for semantic search: how many candidates the vector index keeps while it walks its graph. An integer from 1 to 1000; the query server refuses to start on any other value, naming this setting. A larger list finds nearest chunks a smaller one can miss, for index-scan time roughly in proportion. Raise it (for example to `200`) if searches leave out chunks that clearly answer the query. A search whose `--path` or `--lang` filters select at most 2,000 chunks is ranked exactly and does not use it |
 | **Query server** | `queryServer.{replicaCount,service,ingress,publicUrl,mcpExtraAllowedOrigins,shutdownDelaySeconds,autoscaling,resources}` | default | scaling + exposure (ingress off by default); `publicUrl` = the deployment's public origin — see [Exposing the query server](#exposing-the-query-server) for the `/mcp` Origin rules; `shutdownDelaySeconds` (default 10) = how long a pod keeps serving after it is marked for deletion — see [Rollouts and pod shutdown](#rollouts-and-pod-shutdown) |
 | **CLI policy** | `queryServer.cli.{minVersion,installCommand}` | optional | what the server tells developers' `ccx` about upgrading: `minVersion` raises the oldest CLI it accepts (older ones get `HTTP 426` naming the upgrade; it can only raise the release's own floor), `installCommand` is the command every upgrade line names, `{version}` filled in — set it when developers install from a private package index. See [rollout.md](rollout.md) |
 | **Refresh** | `indexer.refreshIntervalSeconds`, `indexer.repoRefreshIntervalSeconds` | default (300s) | poll cadences |
@@ -1414,9 +1415,11 @@ agentQuery:
     enabled: true
     # The one schema the query server owns and writes.
     schema: ccx_agentic
+    # Days since an answer was created or last served before it is removed.
+    retentionDays: 30
 ```
 
-Four consequences to know before you turn it on.
+What to know before you turn it on:
 
 - **The query server becomes a writer — of a schema it owns.** It creates
   `agentQuery.cache.schema` and its tables at startup; your index schemas keep
@@ -1438,9 +1441,30 @@ Four consequences to know before you turn it on.
   confirms its own branches and tags as it finishes, so enabling the cache
   changes nothing about how the indexer runs.
 
-- **Nothing is evicted automatically.** There is no TTL or capacity limit in
-  this release. The two ways to remove cached content are a repository purge
-  and dropping the schema:
+- **The cache garbage-collects itself.** Once a day, one query-server replica
+  runs a pass that removes, first, stored answers whose source tree no indexed
+  ref of their repository holds any longer (no request could ever reuse them),
+  and then everything neither created nor served within
+  `agentQuery.cache.retentionDays` (30 by default): answers, the investigation
+  steps behind them, and questions nothing refers to. An answer served from
+  the cache counts as served that day, so a follow-up on an answer you were
+  just given keeps working; `0` keeps nothing past the next pass, and a
+  negative value turns garbage collection off. The pass never interrupts a
+  running request: it yields to publications and tries again the next day.
+  `SELECT started_at, completed_at, counts FROM ccx_agentic.gc_status;` shows
+  the last pass. The same pass runs by hand, previews with `--dry-run`, and
+  frees a whole epoch after a logic-version bump:
+
+  ```bash
+  kubectl exec deploy/ccx-cocoindex-code-plus-query-server -- \
+      python -m cocoindex_code_plus.query_server.agentic.cache.gc --dry-run
+  kubectl exec deploy/ccx-cocoindex-code-plus-query-server -- \
+      python -m cocoindex_code_plus.query_server.agentic.cache.gc --retire-logic-version 1
+  ```
+
+- **Removing content at once is a purge.** Garbage collection waits for the
+  horizon; the two ways to remove cached content now are a repository purge
+  and dropping the schema's tables:
 
   ```bash
   # Remove every cached record touching one repository.
@@ -1465,6 +1489,12 @@ Four consequences to know before you turn it on.
   it removes the questions, the answers, and everything derived from them for
   that repository, and it linearizes against in-flight requests, so nothing
   from before the purge can be written after it.
+
+- **A caller can keep one question out of the cache.** `ccx ask --no-cache`
+  (`cache: "skip"` on the API and the MCP tool) reads nothing from the cache
+  and stores nothing: not the question, not the answer, not the
+  investigation. Such an answer has no `answer_id` and no follow-up, and it
+  is investigated afresh every time.
 
 - **Recognising a paraphrase is a model decision, and it sees other callers'
   questions.** Before a question is investigated, the server embeds it,
@@ -1505,6 +1535,7 @@ audit event carries the same two fields.
 | `publish_fenced` | a repository purge ran at the same time |
 | `publish_failed`, `cache_bypassed`, `provenance_conflict` | a database or internal error; the query server log has the detail |
 | `cache_disabled` | the answer cache is off |
+| `caller_opted_out` | the caller asked for the question to stay out of the cache (`ccx ask --no-cache`, `cache: "skip"`) |
 
 The usual one is `unattested_read`. The indexer withdraws its confirmation
 of a repository for the whole of each refresh of it, so an investigation of

@@ -37,6 +37,203 @@ to. [rollout.md](rollout.md) covers keeping a whole team current.
 - Each entry says what changed, what to do (before or after the command), how
   to verify, and what is optional.
 
+## v0.1.89 — on GitHub.com the indexer also needs egress to `github.com`: it lists branches and tags with one git request (cocoindex-plus 1.3.0); `ccx defs` and `ccx refs` resolve more C, C++, Objective-C, Python, C# and Rust (cocoindex-plus 1.3.0); the first pass re-reads those languages' files once; C# parses with a newer grammar and `ccx show` outlines expression-bodied members, more macro-headed C and C++ reads structurally, and chunks keep whole syntax nodes (cocoindex-plus 1.3.0); the first pass re-embeds a few percent of C-family and C# chunks; the answer cache garbage-collects itself (30-day horizon, stale results); the indexer's progress output has a new format, printed every 10 s off a terminal (cocoindex-plus 1.3.0); `ccx ask --no-cache` keeps one question out of the answer cache; `queryServer.searchHnswEfSearch` sets pgvector's `hnsw.ef_search` for semantic search
+
+One thing can be required: **if your indexer's egress is allowlisted by
+hostname and it indexes GitHub.com repositories, allow `github.com` beside
+`api.github.com` before you upgrade**
+([below](#the-indexer-lists-branches-and-tags-from-the-git-endpoint)). The
+first indexing pass after the upgrade re-reads and re-extracts every C, C++,
+Objective-C, Python, C# and Rust file once
+([below](#more-references-resolve-in-six-languages)) and re-embeds only the
+chunks whose text the new parse or splitter changes: several percent of the
+C-family and C# chunks, almost none of Python and Rust
+([below](#c-c-and-c-parse-better-and-chunks-keep-whole-syntax-nodes)); other
+files are not re-read. With the answer cache on, its schema moves to
+contract 7 at startup and keeps every stored answer, and from a day after
+the upgrade a daily pass removes answers neither created nor served in 30
+days ([below](#the-answer-cache-garbage-collects-itself)). A log query that
+reads the indexer's `[Stats` blocks reads the new rows
+([below](#the-indexers-progress-output-has-a-new-format)), and a script that
+reads `usage.not_stored_reasons` accepts `caller_opted_out`
+([below](#a-caller-can-keep-one-question-out-of-the-answer-cache)). Upgrade
+the CLI with the server, as always.
+
+### The indexer lists branches and tags from the git endpoint
+
+- **What changed.** The indexer lists a repository's branches and tags with
+  one git protocol request to the repository's git endpoint instead of paging
+  the REST API (cocoindex-plus 1.3.0). A branch or tag pushed or deleted
+  while a listing ran could make another ref appear twice or go missing;
+  now each listing reads the repository's refs once. On GitHub.com that
+  endpoint is `github.com`, not `api.github.com`. On GitHub Enterprise
+  Server and GitLab it is the host the API is on already. No new token
+  scope or App permission is needed.
+- **What to do.** If your indexer's egress is allowlisted by hostname and
+  indexes GitHub.com repositories, allow `github.com` as well as
+  `api.github.com` before you upgrade (the
+  [network egress list](security.md#network-egress--the-complete-list)
+  names both).
+  Without it, each repository's refresh fails at its listing and the
+  repository keeps the index it had; nothing is deleted. Nothing to do
+  otherwise.
+- **Verify.** The indexer's log shows each repository's refresh finishing
+  (`Repo refresh finished`) after the upgrade, and `ccx repos` lists the
+  refs it indexed before.
+
+### More references resolve in six languages
+
+- **What changed.** The symbol index (cocoindex-plus 1.3.0) resolves more
+  of what `ccx defs` and `ccx refs` answer:
+  - **C and C++**: calls inside an `#if` branch of a function body;
+    `&Class::method` inside the class's own members; calls through a
+    range-`for` variable (`for (const Node *child : …) child->f()`); a
+    namespace alias; an anonymous struct or union's fields; a statement
+    macro on a line of its own no longer hides its function; names used in
+    a `#define` body are references; a function-pointer `typedef` names a
+    type. More macros in declaration heads are read past, so classes such
+    as Godot's `GDScriptParser` keep their members.
+  - **Python**: calls through values (`x = functools.partial(…)`, then
+    `x(…)`); property reads and writes resolve to the getter;
+    `typing.overload` calls to the implementation; `super()` in a class with
+    one base to that base; Cython `cdef`/`cpdef` functions and `cdef class`
+    are definitions; PEP 695 `type Pair[T] = …` is named `Pair`.
+  - **C#**: C# 14 extension-block members are definitions; `[Foo]` resolves
+    to `FooAttribute`; the references of `Provider` include
+    `_host.Provider.Get()` even when `_host` does not resolve.
+  - **Rust**: the names inside a qualified path nested in another (a
+    trait's associated type reached through a second trait) are
+    references, and `Timer` in
+    `Timer::from_seconds(..)` is listed even when `Timer` comes from a crate
+    the index does not hold.
+  - **Every language**: an identifier longer than 512 bytes, such as a
+    generated class name, drops only that definition or reference instead
+    of the file's whole symbol set.
+- **Expected after the upgrade.** The first indexer pass re-reads (from the
+  read cache) and re-extracts the C, C++, Objective-C, Python, C# and Rust
+  files of every repository and re-runs the directories holding them; other
+  files are not re-read. Every ref reads its tree once and re-resolves its
+  modules of those languages once. A TypeScript/JavaScript, Java, Go or
+  Kotlin file whose symbols were dropped for a long identifier gets them
+  when it next changes. This change re-embeds nothing; the parse-and-chunks
+  entry says which chunks re-embed.
+- **Verify.** `ccx refs <file> <Class>.<method> --role call` on a C++
+  repository lists a call made inside an `#if` branch, or through a
+  range-`for` variable, as resolved rather than `name_only`.
+
+### C#, C and C++ parse better, and chunks keep whole syntax nodes
+
+- **What changed.** The parse and the chunker underneath `ccx search`,
+  `ccx show` and `ccx grep` changed (cocoindex-plus 1.3.0):
+  - **C#** parses with a newer grammar that reads far fewer files as errors;
+    a file that splits an argument, parameter or base list with
+    `#if … #endif` can read worse than before. An expression-bodied method,
+    constructor, operator or local function that spans lines
+    (`int F() => …`) is a row of its own in a `ccx show` outline, and a
+    collapsed type's member list names it. It numbers among its overloads,
+    so a path such as `Worker.Work` can become `Worker.Work#1`.
+  - **C, C++ and Objective-C**: more attribute-like macros in declaration
+    heads are read past (`_FORCE_INLINE_ T *operator->() const;`, a
+    namespace-opening macro such as `JPH_NAMESPACE_BEGIN`), so more files
+    outline and chunk by structure instead of being shown whole.
+  - **Chunks**: when a function or section is too big for one chunk, the
+    split keeps a syntax node that fits whole and a header (`def f(x):`,
+    `if x {`, a Markdown heading) with its body.
+- **Expected after the upgrade.** `ccx show` and `ccx grep` change as soon
+  as the query server runs the new release. The first indexer pass
+  re-chunks the C, C++, Objective-C, Python, C# and Rust files it re-reads
+  for the symbol changes, and re-embeds only the chunks whose text changed.
+  Measured on public repositories: about 8–18% of C and C++ chunks, 4% of
+  C#, and well under 1% of Python and Rust. Other files keep their chunks
+  until they change; a changed Markdown file can re-embed a few more chunks
+  than the edit touched, once.
+- **Verify.** `ccx show <file>.cs` on a class with a multi-line
+  `=>` method lists that method as its own row.
+
+### The answer cache garbage-collects itself
+
+- **What changed.** With `agentQuery.cache.enabled`, the query server now runs
+  a daily garbage-collection pass over the answer cache (`ccx_agentic`). It
+  removes stored answers whose source tree no indexed ref holds any longer,
+  and everything neither created nor served within the retention horizon:
+  `agentQuery.cache.retentionDays`, default `30`. `0` is that rule at zero
+  days; a negative value turns garbage collection off, which is the behaviour
+  before this release. An answer served from the cache is touched once a day,
+  so a follow-up on an answer you were just given keeps working. The cache
+  schema moves to contract 7 in place at startup (two new tables, one column,
+  one foreign key); every stored answer is kept.
+- **What to do.** Nothing. Set `retentionDays: -1` before upgrading if you
+  want no eviction at all. The first pass runs a day after the upgrade and
+  proceeds in budgeted slices, so a large cache takes a few wakes to catch
+  up; a rollout held paused for more than a day across that first pass can
+  leave a follow-up written by an old replica unable to continue later
+  (`parent_not_found`), the one accepted gap. To free a whole epoch at once
+  after a logic-version bump, run
+  `python -m cocoindex_code_plus.query_server.agentic.cache.gc --retire-logic-version <v>`
+  on a query-server pod once the rollout is complete; `--dry-run` previews a
+  pass.
+- **Verify.** `SELECT started_at, completed_at, counts FROM ccx_agentic.gc_status;`
+  shows the last pass and what it removed; the query server logs one
+  `garbage collection: removed …` line per completed pass.
+
+### The indexer's progress output has a new format
+
+- **What changed.** The progress blocks the indexer prints to its log
+  (cocoindex-plus 1.3.0) open with a status line and list one row per
+  component, the failures under their component:
+
+  ```text
+  ✓ repo acme/api (github:github.com:6105490) · Done in 2m 27s
+    ✓ process_git_ref          1 added
+    ✓ declare_chunk_embedding  14125 added · 126 reprocessed · 1021 unchanged
+  ```
+
+  A block that has not finished says `Running…` or, in the daemon,
+  `Catching up…`; a repository's refresh ends with `Stopped after …` there.
+  Off a terminal (`kubectl logs`) a block prints at most every 10 seconds,
+  down from every second. The `[Stats: …]` headers, the `N total` counts
+  and the `⏳ Elapsed:` lines are gone. The indexer's own log lines
+  (`Repo refresh finished`, `component build failed`) do not change.
+- **What to do.** A log query or script that reads the old `[Stats` blocks
+  reads the new rows instead: the counts are the same, `failed` replaces
+  `errors`, and a component's total is the sum of its outcomes.
+- **Verify.** `kubectl logs` on the indexer shows each repository's block
+  ending its refresh with `Done in` or `Stopped after`.
+
+### A caller can keep one question out of the answer cache
+
+- **What changed.** `ccx ask --no-cache` asks the server to read nothing from
+  its answer cache for that question and to store nothing of it: not the
+  question, not the answer, not the investigation. The API field is
+  `cache: "skip"` on `POST /code/v0/query` (default `"use"`), and the MCP tool
+  `ask_codebase` takes the same `cache` argument. Such an answer has no
+  `answer_id` and cannot be followed up; `--parent` with `--no-cache` is
+  refused. `usage.not_stored_reasons` has a new value, `caller_opted_out`.
+  The audit event of every `ask` request gains `cache_skipped`, true for a
+  request that opted out.
+- **What to do.** Nothing. A script that reads `not_stored_reasons` should
+  accept the new value. Use the flag for a question whose text should not be
+  served to other callers; it is investigated afresh every time, so it costs
+  what a first ask costs.
+- **Verify.** `ccx ask "<question>" --no-cache --stats` prints
+  `answer not stored (caller_opted_out)` and no `follow-up:` line.
+
+### A chart value for the semantic search's `hnsw.ef_search`
+
+- **What changed.** `queryServer.searchHnswEfSearch` (default `100`) sets
+  pgvector's `hnsw.ef_search` for semantic search: how many candidates the
+  vector index keeps while it walks its graph. It was fixed at 100 before, so
+  the default changes nothing. The value is an integer from 1 to 1000; the
+  query server refuses to start on any other value and names the setting.
+- **What to do.** Nothing. Raise it (for example to `200`) if semantic
+  searches leave out chunks that clearly answer the query. A larger list
+  costs index-scan time roughly in proportion. A search whose `--path` or
+  `--lang` filters select at most 2,000 chunks is ranked exactly and is not
+  affected.
+- **Verify.** The query-server pod's environment holds the value:
+  `kubectl -n ccx exec deploy/ccx-cocoindex-code-plus-query-server -- printenv CCX_SERVER_SEARCH_HNSW_EF_SEARCH`
+  (substitute your namespace and release name).
+
 ## v0.1.88 — `ccx show` outlines C++ classes behind export macros and structural grep matches them (cocoindex-plus 1.2.2); C++ calls through casts and smart pointers resolve; `ccx show` says why a file was shown whole, the REST and MCP `show` response's `structural` flag becomes `degraded`, and a `ccx` older than this release is refused; the first pass re-extracts every C, C++ and Objective-C file once and re-embeds only the chunks the recovery changes
 
 Nothing is required. The first indexing pass after the upgrade re-reads and

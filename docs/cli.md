@@ -552,6 +552,7 @@ ccx ask "compare how these two services authenticate" --repo acme/a --repo acme/
 ccx ask "walk me through the release flow" --git-ref v1.2
 ccx ask "what are the main components?" --effort high
 ccx ask --parent 7e3a0012 "and where is that retried?"   # continue a stored answer
+ccx ask "why does the billing job fail for acme-internal?" --no-cache   # keep it out of the answer cache
 ccx ask "what are the main components?" --trace   # show the investigation as a tree
 ccx ask "what are the main components?" --json    # exact response model
 ```
@@ -664,12 +665,13 @@ works: the text is what the agent is told next, not a keyword. What to expect:
   count as `parent_observations_changed`.
 - **An id can stop resolving.** `parent_not_found` means no stored answer
   with that id is available here: a wrong id, an answer the cache has since
-  dropped (a repository purge, or the cache rebuilt by an upgrade), one made
-  under an earlier version of the agent, or one on repositories you cannot
-  read. Ask the question afresh.
+  dropped (past its retention horizon — 30 days since it was last served, by
+  default — a repository purge, or the cache rebuilt by an upgrade), one
+  made under an earlier version of the agent, or one on repositories you
+  cannot read. Ask the question afresh.
 - **`--json` carries `answer_id`**, `null` when nothing was stored (the answer
-  cache is off, or the answer was not stored), in which case the stderr line
-  is absent too.
+  cache is off, the answer was not stored, or you passed `--no-cache`), in
+  which case the stderr line is absent too.
 - **Right after a server upgrade**, a follow-up can reach a replica that does
   not know follow-ups yet. `ccx ask --parent` without `--repo` then fails with
   a plain `HTTP 400` saying `repos` is required, and the command says the
@@ -677,6 +679,32 @@ works: the text is what the agent is told next, not a keyword. What to expect:
   fresh question about that repository instead; the reply lacks `answer_id`,
   which the command reports as a wire-model mismatch, and the retry is the
   same.
+
+#### Keeping a question out of the answer cache: `--no-cache`
+
+When the deployment's answer cache is on, a stored answer can be served to
+another caller who asks a similar question about the same repositories. Pass
+`--no-cache` when your question carries text that should not be stored:
+
+```bash
+ccx ask "why does the billing job fail for acme-internal?" --no-cache
+```
+
+- **Nothing is read from the cache and nothing is stored**: not the question,
+  not the answer, not the investigation behind it.
+- **The answer has no follow-up.** No `follow-up:` line prints and `answer_id`
+  is `null`; `--no-cache` with `--parent` is refused.
+- **It is investigated afresh every time**, so a repeat costs as much as the
+  first ask. `--stats` shows `answer not stored (caller_opted_out)`.
+- **The server's audit log still records that a question was asked**, under
+  its free-text policy (redacted by default).
+- **Right after a server upgrade**, `--no-cache` can reach a replica that
+  does not know the field yet. That replica refuses the request with a plain
+  `HTTP 400` naming `cache`, and the command says the server is mid-upgrade.
+  Nothing was stored: retry shortly.
+
+The API field is `cache: "skip"` on `POST /code/v0/query`, and the MCP tool
+`ask_codebase` takes the same `cache` argument.
 
 #### Usage and cache statistics
 

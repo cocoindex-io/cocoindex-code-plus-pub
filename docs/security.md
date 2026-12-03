@@ -38,8 +38,11 @@ yours (your database, your logs).
   those calls returned and of the commits and paths they depended on. The
   source the agent read is not copied into the cache; an answer contains only
   what the model chose to quote. No caller identity is stored with a
-  question. Removal is per repository (the purge command) or by dropping the
-  schema's tables — see the deploy guide's
+  question. Content ages out on its own: a daily pass removes answers whose
+  source tree no indexed ref holds any longer, and anything neither created
+  nor served within the retention horizon (30 days by default). Immediate
+  removal is per repository (the purge command) or by dropping the schema's
+  tables — see the deploy guide's
   [Answer cache](deploy.md#answer-cache-optional).
 - **Usage analytics** — only under `usageAnalytics.enabled`, in its own
   schema (`ccx_usage` by default): one row per request (principal,
@@ -112,7 +115,7 @@ its own, under either mode:
 | Embedding provider (your account & API key; LiteLLM) | index + query time | code-chunk text; query text — under agentic query also the search phrases the agent composes and, with the answer cache, the question itself | Choose any provider — Azure OpenAI, or a self-hosted in-VPC endpoint for **zero egress** (default config is an OpenAI model) |
 | Completion provider for [agentic query](deploy.md#agentic-query) (your account & API key; LiteLLM) — **off by default** | query time, only while `agentQuery.enabled` | per query: the caller's question, the tool schemas, the source snippets the agent chooses to read, and that request's conversation history. With the [answer cache](deploy.md#answer-cache-optional) on, also a small separate completion per question: the new question plus the text of up to five stored questions nearest to it — asked about the same repositories, by any caller — so the model can judge whether the new question repeats one of them, or which of them would help answer it; no stored answer or source accompanies them | Nothing is sent until you turn it on. The model is operator configuration, never caller-selected; its credentials reach the **query server only**, never the indexer (`agentQuery.secretEnv` / `existingSecret`). Any tool-calling LiteLLM model works, including one you host in-VPC |
 | `api.keygen.sh` (optional) | license validation (online mode only): at a process start that has no answer cached within the last 24 hours — in a cluster, every container start ([details](deploy.md#license-key)) | the license key string — nothing else | Use the **offline signed key** → no license egress at all |
-| Your code hosts (GitHub/GitLab) | indexing — **and at query time under `codeHostMirrored`** (short-TTL cached) | repo content at index time; **identity and permission lookups only** at query time — never repo content | Your tokens, your scope |
+| Your code hosts (GitHub/GitLab) — on GitHub.com both `api.github.com` and `github.com`, the git endpoint the indexer lists each repository's branches and tags from | indexing — **and at query time under `codeHostMirrored`** (short-TTL cached) | repo content at index time; **identity and permission lookups only** at query time — never repo content | Your tokens, your scope |
 | Your IdP / authorization server (under `auth.mode: oidc`) | query-server startup + cached refresh | **fetches only**: OIDC discovery + the JWKS public keys — no customer data is sent | It's your IdP; a self-managed one keeps this in-VPC (private CA via `auth.oidc.caBundleSecret`) |
 
 Nothing else — including third-party libraries: the shipped images pin
@@ -391,6 +394,13 @@ flow:
   shown question texts only: no answers, no source, and no investigation
   record. A question with no stored predecessor about those repositories
   makes no such call.
+- **A caller can keep one question out of the answer cache**:
+  `ccx ask --no-cache` (`cache: "skip"` on the API and the MCP tool). The
+  server then reads nothing from the cache and stores nothing of that
+  request, and makes no paraphrase-recognition call for it. The completion
+  provider still receives the question, and the audit log still records the
+  request under its free-text policy. The audit event of such a request
+  carries `cache_skipped: true`, whether the request answered or failed.
 - **What the agent can do**: a closed, read-only tool set (the same
   searches, greps, file reads, and symbol lookups the low-level API serves)
   over the repositories authorized at admission
