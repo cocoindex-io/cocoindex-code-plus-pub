@@ -931,6 +931,13 @@ figure to the step's then.
   after refresh, report it with the lines below: a `heap trimmed` line
   that gives back little while the figure keeps rising is memory the
   indexer holds, not residue.
+- **Nothing builds up between refreshes** (from 0.1.90). Up to 0.1.89 the
+  indexing engine kept what every repository refresh built, about 160 KB a
+  refresh, so after the catch-up the figure rose in proportion to the
+  number of repositories and the refresh rate (about 0.5 GiB an hour for
+  350 repositories on the default interval) until the indexer reached its
+  limit and restarted. A longer `indexer.repoRefreshIntervalSeconds` slows
+  that climb on those versions; upgrading ends it.
 
 Where the walk's memory goes:
 
@@ -2569,7 +2576,7 @@ Search keeps serving the last completed index meanwhile.
 
 **Upgrading from v0.1.44 or earlier**, where everything but the access log went
 to standard error and collectors stamped the lot `ERROR`: see
-[upgrade.md](upgrade.md#v0145--ccx-query-is-now-ccx-ask-log-severity-means-something).
+[upgrade.md](upgrade.md#v0145).
 
 ### Metrics export (OpenTelemetry)
 

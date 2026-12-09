@@ -185,7 +185,7 @@ selects the lines worth an operator's attention and nothing else.
 which those collectors stamped `ERROR` wholesale — including every successful
 request's audit event. If you built a filter, an alert, or an audit-ingestion
 rule around that, see
-[upgrade.md](upgrade.md#v0145--ccx-query-is-now-ccx-ask-log-severity-means-something).
+[upgrade.md](upgrade.md#v0145).
 
 ### Where the stream is
 

@@ -34,10 +34,53 @@ to. [rollout.md](rollout.md) covers keeping a whole team current.
 - **An entry is written for the release right before it.** When you skip
   releases, apply the entries you skipped from oldest to newest.
 - **A release without an entry needs nothing but the command above.**
-- Each entry says what changed, what to do (before or after the command), how
-  to verify, and what is optional.
+- Each entry opens with a bulleted summary of the release, then says what
+  changed, what to do (before or after the command), how to verify, and what
+  is optional.
 
-## v0.1.89 — on GitHub.com the indexer also needs egress to `github.com`: it lists branches and tags with one git request (cocoindex-plus 1.3.0); `ccx defs` and `ccx refs` resolve more C, C++, Objective-C, Python, C# and Rust (cocoindex-plus 1.3.0); the first pass re-reads those languages' files once; C# parses with a newer grammar and `ccx show` outlines expression-bodied members, more macro-headed C and C++ reads structurally, and chunks keep whole syntax nodes (cocoindex-plus 1.3.0); the first pass re-embeds a few percent of C-family and C# chunks; the answer cache garbage-collects itself (30-day horizon, stale results); the indexer's progress output has a new format, printed every 10 s off a terminal (cocoindex-plus 1.3.0); `ccx ask --no-cache` keeps one question out of the answer cache; `queryServer.searchHnswEfSearch` sets pgvector's `hnsw.ef_search` for semantic search
+## v0.1.90
+
+- The indexer's memory no longer climbs from one repository refresh to the next (cocoindex-plus 1.4.0).
+- The first pass redoes nothing.
+
+Nothing is required, and the first indexing pass after the upgrade redoes
+nothing. The indexer's memory stays level from one repository refresh to the
+next instead of rising until the indexer reaches its limit and restarts
+([below](#the-indexers-memory-no-longer-climbs-between-refreshes)). Upgrade
+the CLI with the server, as always.
+
+### The indexer's memory no longer climbs between refreshes
+
+- **What changed.** Up to the previous release the indexing engine kept
+  every table handler a repository refresh built, about 160 KB per refresh,
+  for as long as the indexer ran. Memory therefore rose at a steady rate
+  after the catch-up: with about 350 repositories on the default
+  five-minute interval, about 0.5 GiB an hour, until the indexer reached
+  its memory limit and restarted. The engine also kept an entry for every
+  chunk, file and symbol node it had ever indexed, so the floor after a
+  pass that re-read many files (a first index, or an upgrade that
+  re-extracts a language) stayed raised by roughly 15 to 20 KB per file it
+  re-read. This release frees both (cocoindex-plus 1.4.0). The first pass
+  after the upgrade redoes nothing.
+- **What to do.** Nothing. If you raised `indexer.resources.limits.memory`
+  or scheduled restarts to work around the climb, you can undo that once
+  the indexer has run a few hours on this release: size the limit against
+  [Indexer memory sizing](deploy.md#indexer-memory-sizing) instead.
+- **Verify.** The memory figure at the end of each `Repo refresh finished`
+  line in the indexer's log stays level from hour to hour once the indexer
+  has caught up, instead of rising.
+
+## v0.1.89
+
+- On GitHub.com the indexer also needs egress to `github.com`: it lists branches and tags with one git request (cocoindex-plus 1.3.0).
+- `ccx defs` and `ccx refs` resolve more C, C++, Objective-C, Python, C# and Rust (cocoindex-plus 1.3.0).
+- The first pass re-reads those languages' files once.
+- C# parses with a newer grammar and `ccx show` outlines expression-bodied members, more macro-headed C and C++ reads structurally, and chunks keep whole syntax nodes (cocoindex-plus 1.3.0).
+- The first pass re-embeds a few percent of C-family and C# chunks.
+- The answer cache garbage-collects itself (30-day horizon, stale results).
+- The indexer's progress output has a new format, printed every 10 s off a terminal (cocoindex-plus 1.3.0).
+- `ccx ask --no-cache` keeps one question out of the answer cache.
+- `queryServer.searchHnswEfSearch` sets pgvector's `hnsw.ef_search` for semantic search.
 
 One thing can be required: **if your indexer's egress is allowlisted by
 hostname and it indexes GitHub.com repositories, allow `github.com` beside
@@ -234,7 +277,12 @@ the CLI with the server, as always.
   `kubectl -n ccx exec deploy/ccx-cocoindex-code-plus-query-server -- printenv CCX_SERVER_SEARCH_HNSW_EF_SEARCH`
   (substitute your namespace and release name).
 
-## v0.1.88 — `ccx show` outlines C++ classes behind export macros and structural grep matches them (cocoindex-plus 1.2.2); C++ calls through casts and smart pointers resolve; `ccx show` says why a file was shown whole, the REST and MCP `show` response's `structural` flag becomes `degraded`, and a `ccx` older than this release is refused; the first pass re-extracts every C, C++ and Objective-C file once and re-embeds only the chunks the recovery changes
+## v0.1.88
+
+- `ccx show` outlines C++ classes behind export macros and structural grep matches them (cocoindex-plus 1.2.2).
+- C++ calls through casts and smart pointers resolve.
+- `ccx show` says why a file was shown whole, the REST and MCP `show` response's `structural` flag becomes `degraded`, and a `ccx` older than this release is refused.
+- The first pass re-extracts every C, C++ and Objective-C file once and re-embeds only the chunks the recovery changes.
 
 Nothing is required. The first indexing pass after the upgrade re-reads and
 re-extracts every C, C++ and Objective-C file once and re-embeds only the
@@ -323,7 +371,10 @@ the server, as always.
   `no structure for this language, showing the file`; a `show_code` result
   carries `degraded` and no `structural` key.
 
-## v0.1.87 — the indexer keeps refreshing a repository renamed or transferred on GitHub (cocoindex-plus 1.2.1); the first pass redoes nothing
+## v0.1.87
+
+- The indexer keeps refreshing a repository renamed or transferred on GitHub (cocoindex-plus 1.2.1).
+- The first pass redoes nothing.
 
 Nothing is required, and the first indexing pass after the upgrade redoes
 nothing. The indexer keeps refreshing a repository that was renamed or
@@ -347,7 +398,10 @@ server, as always.
 - **Verify.** The indexer log no longer shows `component build failed` for
   the renamed repository, and `Repo refresh finished` names it.
 
-## v0.1.86 — a renamed or transferred GitHub repository keeps serving instead of failing every `ccx repos` with a 503; a stored name another repository has taken is denied as `alias_reclaimed`
+## v0.1.86
+
+- A renamed or transferred GitHub repository keeps serving instead of failing every `ccx repos` with a 503.
+- A stored name another repository has taken is denied as `alias_reclaimed`.
 
 Nothing is required. Two changes affect scripts that read `ccx` output: a
 renamed or transferred repository no longer fails `ccx repos` with a `503`,
@@ -399,7 +453,10 @@ Upgrade the CLI with the server, as always.
   the query server log holds no `repo id mismatch` line, and for a reused
   name holds `… denied as alias_reclaimed`.
 
-## v0.1.85 — a repository the GitHub App no longer covers is left out of `ccx repos` and answers 404 to commands naming it, instead of failing every `ccx repos` with a 503; the 503s that remain name the repository and the reason
+## v0.1.85
+
+- A repository the GitHub App no longer covers is left out of `ccx repos` and answers 404 to commands naming it, instead of failing every `ccx repos` with a 503.
+- The 503s that remain name the repository and the reason.
 
 Nothing is required. One change affects scripts that read `ccx repos`:
 a repository the GitHub App no longer covers no longer fails the listing
@@ -431,10 +488,15 @@ Upgrade the CLI with the server, as always.
   a `200` page without that repository instead; one that named the
   repository sees `404` instead of `503`.
 - **Verify.** `ccx repos` succeeds with such a repository in the index; the
-  query server log holds `… is not covered by the App's installation …
-  denied as repo_gone`.
+  query server log holds a warning that names the repository and says
+  `denied as repo_gone`.
 
-## v0.1.84 — `ccx defs` and `ccx refs` resolve much more Rust, across a workspace's crates, and TypeScript/JavaScript generics; the first pass re-reads Rust, TypeScript/JavaScript, Go and C# files and the files no language claims once; `ccx defs` and `ccx refs` resolve more C#: generics by arity, `partial` types, extension methods; the first pass re-reads C# files once and re-embeds the chunks of files with a file-scoped namespace
+## v0.1.84
+
+- `ccx defs` and `ccx refs` resolve much more Rust, across a workspace's crates, and TypeScript/JavaScript generics.
+- The first pass re-reads Rust, TypeScript/JavaScript, Go and C# files and the files no language claims once.
+- `ccx defs` and `ccx refs` resolve more C#: generics by arity, `partial` types, extension methods.
+- The first pass re-reads C# files once and re-embeds the chunks of files with a file-scoped namespace.
 
 Nothing is required. The first indexing pass after the upgrade re-reads
 the Rust, TypeScript/JavaScript, Go and C# files of every repository once,
@@ -532,7 +594,13 @@ the CLI with the server, as always.
   reprocessed` for the C# files. After it, `ccx refs` on a generic C# type
   lists the uses written with its type arguments.
 
-## v0.1.83 — `ccx refs` finds names used inside Python f-strings and JavaScript/TypeScript template literals, and C/C++ classes and functions symbol extraction missed; the first pass re-reads Python, TypeScript/JavaScript and C/C++ files once; a language filter takes a language's aliases, and an unknown language name is an error; a `--path` or `ccx find-files` pattern with no wildcard selects that directory's subtree; a repository's first pass no longer delays the other repositories' refreshes
+## v0.1.83
+
+- `ccx refs` finds names used inside Python f-strings and JavaScript/TypeScript template literals, and C/C++ classes and functions symbol extraction missed.
+- The first pass re-reads Python, TypeScript/JavaScript and C/C++ files once.
+- A language filter takes a language's aliases, and an unknown language name is an error.
+- A `--path` or `ccx find-files` pattern with no wildcard selects that directory's subtree.
+- A repository's first pass no longer delays the other repositories' refreshes.
 
 Nothing is required. The first indexing pass after the upgrade re-reads
 the Python, TypeScript/JavaScript and C/C++ files of every repository once
@@ -612,7 +680,14 @@ the server, as always.
   and the first pass takes no longer.
 - **What to do.** Nothing; no setting changed.
 
-## v0.1.82 — the server refuses CLIs older than 0.1.70 and names the upgrade; each repository refreshes on its own clock, so a slow one holds back no other; a path-filtered search no longer fails after 10 s, `*.ext` filters are index-served, a short page says so; CLI failures print on stderr; `ccx show` rejects a line past the end and renders a member, not its whole type; fewer large files are skipped as minified
+## v0.1.82
+
+- The server refuses CLIs older than 0.1.70 and names the upgrade.
+- Each repository refreshes on its own clock, so a slow one holds back no other.
+- A path-filtered search no longer fails after 10 s, `*.ext` filters are index-served, a short page says so.
+- CLI failures print on stderr.
+- `ccx show` rejects a line past the end and renders a member, not its whole type.
+- Fewer large files are skipped as minified.
 
 One thing can be required: **if your values set `indexer.cycleSeconds`,
 remove it before you upgrade** — the chart now refuses it
@@ -679,7 +754,7 @@ every stored answer stays. The server now refuses `ccx` CLIs older than 0.1.70
   paraphrase links the old check made (the cache's schema marker moves from
   5 to 6) and keeps every stored answer: a question that was linked to
   another is simply judged again the next time it is asked.
-- **Verify.** The query server log shows `answer cache schema "ccx_agentic"
+- **Verify.** The query server log shows `answer cache schema 'ccx_agentic'
   brought forward in place from contract 5 to 6` once.
 
 ### Each repository refreshes on its own clock
@@ -804,7 +879,10 @@ every stored answer stays. The server now refuses `ccx` CLIs older than 0.1.70
 - **Verify.** After such a file changes, `ccx find-files --not-indexed` no
   longer lists it, and `ccx read-file` prints it.
 
-## v0.1.81 — embedding savings count whole trees, priced in measured tokens; the first indexing pass re-walks every repository once from the index's own copy
+## v0.1.81
+
+- Embedding savings count whole trees, priced in measured tokens.
+- The first indexing pass re-walks every repository once from the index's own copy.
 
 Nothing is required. Read on to know what the first indexing pass does and
 why the Insights embedding figures change.
@@ -849,7 +927,11 @@ why the Insights embedding figures change.
   `declare_chunk_embedding` report only `unchanged`. After it, `ccx usage
   indexing` prints *Tokens embedded* and *Tokens reused*.
 
-## v0.1.77 — semantic search answers in milliseconds of database time; search pages may change slightly; three new chart values
+## v0.1.77
+
+- Semantic search answers in milliseconds of database time.
+- Search pages may change slightly.
+- Three new chart values.
 
 Nothing is required. Read on if you tune the bundled Postgres, run an
 external database, or compare search results across releases.
@@ -885,7 +967,10 @@ and sees no change in content, only in time.
 milliseconds warm and `embed … (hit)` on an immediate repeat; the bundled
 Postgres pod's args show `jit=off` and `max_connections=200`.
 
-## v0.1.76 — source files up to 4 MiB are indexed, every skipped file says why; `ccx show PATH` without a flag never reads the index
+## v0.1.76
+
+- Source files up to 4 MiB are indexed, every skipped file says why.
+- `ccx show PATH` without a flag never reads the index.
 
 Nothing is required: upgrade normally, and upgrade the `ccx` CLI with it.
 Read on to know what the first indexing pass after the upgrade does and
@@ -951,7 +1036,12 @@ in the working tree.
 - **Verify.** `ccx show no/such/file.py` in an indexed checkout exits 1 and
   prints `pass --git-ref <ref> to read the indexed copy`; with `--git-ref`
   the same path reads the index, or says the ref lacks it.
-## v0.1.74 — the Claude Code plugin installs as `ccx@ccx`; the internal state database works behind a connection pooler; one full indexing pass, then language-pack updates re-read one language
+
+## v0.1.74
+
+- The Claude Code plugin installs as `ccx@ccx`.
+- The internal state database works behind a connection pooler.
+- One full indexing pass, then language-pack updates re-read one language.
 
 Nothing is required for most deployments. Read on if your rollout doc or
 your managed Claude Code settings install the `ccx` plugin, if the
@@ -1119,7 +1209,10 @@ Auth Proxy on an instance without Managed Connection Pooling.
   first indexer pass after the upgrade takes about as long as a normal pass,
   not as long as the initial one.
 
-## v0.1.73 — `ccx grep --text -U`: a match may span lines; `text_grep` matches carry `end_line`
+## v0.1.73
+
+- `ccx grep --text -U`: a match may span lines.
+- `text_grep` matches carry `end_line`.
 
 Nothing is required: upgrade normally, and upgrade the `ccx` CLI with it.
 Read on if a script or an MCP client of yours reads `text_grep` matches.
@@ -1170,7 +1263,9 @@ Read on if a script or an MCP client of yours reads `text_grep` matches.
   `queryServer.extraEnv` caps the threads below the limit when the server
   shares its CPUs — [Query server CPU](deploy.md#query-server-cpu).
 
-## v0.1.71 — text_grep: the index lookup is bounded, so a case-insensitive pattern of common words can no longer spend the whole deadline before the scan
+## v0.1.71
+
+- text_grep: the index lookup is bounded, so a case-insensitive pattern of common words can no longer spend the whole deadline before the scan.
 
 Nothing is required: upgrade normally. Read on if `ccx grep --text` on a
 large repository answered `503 Request deadline exceeded` or a warning
@@ -1199,7 +1294,11 @@ ending in `after 0 files` whose cursor made no progress.
   on a large repository returns inside the deadline with a cursor, and the
   same command with that `--cursor` scans further.
 
-## v0.1.70 — grep pages by cursor in a shuffled scan order; a scan the deadline would end returns its matches so far; `ccx repos` batches GitHub permission checks
+## v0.1.70
+
+- Grep pages by cursor in a shuffled scan order.
+- A scan the deadline would end returns its matches so far.
+- `ccx repos` batches GitHub permission checks.
 
 Nothing is required in the deployment: upgrade normally, and upgrade the
 `ccx` CLI with it. Read on if a script or an MCP client of yours pages
@@ -1268,7 +1367,10 @@ Insights views are slow under `authz.mode: codeHostMirrored` on GitHub.
 `ccx grep --text 'return' -k 5 --path '*'` on a large repository returns in
 about a second with a `… more matches; continue with --cursor …` line.
 
-## v0.1.60 — Objective-C symbols; the indexer no longer reuses config-walk cache entries from before v0.1.54
+## v0.1.60
+
+- Objective-C symbols.
+- The indexer no longer reuses config-walk cache entries from before v0.1.54.
 
 Nothing is required: upgrade normally, and upgrade the `ccx` CLI with it
 (an older one looks up an Objective-C method's name as a qualified name and
@@ -1344,7 +1446,13 @@ In a repository with Objective-C code, `ccx defs <ClassName>` returns a
 completes; each ref's symbol step logs `resolving N of N modules` on that
 pass.
 
-## v0.1.59 — config files reject unknown fields; groups share fields across entries; per-key agentic concurrency; plain-text grep; Java, Go and Kotlin symbols
+## v0.1.59
+
+- Config files reject unknown fields.
+- Groups share fields across entries.
+- Per-key agentic concurrency.
+- Plain-text grep.
+- Java, Go and Kotlin symbols.
 
 Nothing is required for a config repo whose entries carry only documented
 fields: upgrade normally, and upgrade the `ccx` CLI with it. The first
@@ -1474,7 +1582,9 @@ repository's pass completes; each ref's symbol step logs `resolving N of N
 modules` on that pass.
 
 
-## v0.1.58 — follow-up questions continue a stored answer
+## v0.1.58
+
+- Follow-up questions continue a stored answer.
 
 Nothing is required: upgrade normally, and upgrade the `ccx` CLI with it.
 The answer cache and usage analytics both upgrade in place on the first
@@ -1535,7 +1645,11 @@ later upgrades need no such step.
 question `"say that again in one line"` answers from the stored
 investigation.
 
-## v0.1.57 — Insights names repositories in the freshness table; Rust and C/C++ symbols are more accurate; Nix files are parsed
+## v0.1.57
+
+- Insights names repositories in the freshness table.
+- Rust and C/C++ symbols are more accurate.
+- Nix files are parsed.
 
 Nothing is required — upgrade normally, and upgrade the `ccx` CLI with it.
 The first indexer pass after the upgrade walks every repository again;
@@ -1596,7 +1710,10 @@ only `.nix` files are re-embedded. Read on if a script parses
 - `ccx grep 'pkgs.\X' -l nix` returns matches in a repository with `.nix`
   files once its pass completes.
 
-## v0.1.56 — the indexer reads at most about 1,000 files ahead; symbol lookups are more accurate
+## v0.1.56
+
+- The indexer reads at most about 1,000 files ahead.
+- Symbol lookups are more accurate.
 
 Nothing is required — upgrade normally. The first indexer pass after the
 upgrade walks every repository again and resolves every ref's symbols
@@ -1668,7 +1785,12 @@ walking a new repository or branch, or if you size the indexer's memory.
   reusing 0`: every file's symbols are resolved again, and only the files
   whose symbols changed are written.
 
-## v0.1.55 — indexed refs and their commits are shown wherever repositories are listed; symbol steps run one at a time; the indexer logs its memory; agentic questions take an effort level
+## v0.1.55
+
+- Indexed refs and their commits are shown wherever repositories are listed.
+- Symbol steps run one at a time.
+- The indexer logs its memory.
+- Agentic questions take an effort level.
 
 **If agentic query is enabled, raise the ingress timeout and move two values
 before upgrading** — the chart refuses to render otherwise. Nothing else is
@@ -1797,7 +1919,11 @@ ALTER TABLE ccx_usage.repo_profile DROP COLUMN IF EXISTS indexed_refs;
   matches the drill-down's commit for the same ref.
 - `\d ccx_usage.v_repo_activity_daily` shows no `indexed_refs` column.
 
-## v0.1.54 — symbols are resolved and written per file, in one step; the symbol tables are rebuilt; Git LFS files are skipped
+## v0.1.54
+
+- Symbols are resolved and written per file, in one step.
+- The symbol tables are rebuilt.
+- Git LFS files are skipped.
 
 Nothing is required — upgrade normally. The first indexer pass after the
 upgrade walks every repository again and builds every ref's symbol graph
@@ -1923,7 +2049,10 @@ or if you exclude file types to keep Git LFS pointers out of the index.
 - `ccx read-file <path>`, for a file you know is stored in Git LFS, reports
   that the path was not found once its repository's first pass completes.
 
-## v0.1.53 — removing a large component commits in seconds; symbol names are corrected
+## v0.1.53
+
+- Removing a large component commits in seconds.
+- Symbol names are corrected.
 
 Nothing is required — upgrade normally. The first indexer pass after the
 upgrade resolves every ref's symbols again; no file is walked, extracted or
@@ -1958,7 +2087,10 @@ commit after you lowered `indexer.symbolIndex.maxFilesPerGitRef`.
   its symbol step runs once more over every repository with symbols enabled.
   Rows for the cases above change; everything else is identical.
 
-## v0.1.52 — the symbol step reports progress and is bounded; C/C++ symbols resolve in seconds
+## v0.1.52
+
+- The symbol step reports progress and is bounded.
+- C/C++ symbols resolve in seconds.
 
 Nothing is required — upgrade normally. The first indexer pass after the
 upgrade extracts symbols again from every Python, TypeScript/JavaScript and
@@ -2036,7 +2168,11 @@ repository's symbol step has run for hours, or if you lowered
   …; resolving … modules`, and later `symbol graph: <repo-uid> <ref>
   resolved … modules → …`.
 
-## v0.1.51 — `/mcp` answers in place; rollouts stop failing requests; large first passes fit in memory
+## v0.1.51
+
+- `/mcp` answers in place.
+- Rollouts stop failing requests.
+- Large first passes fit in memory.
 
 Nothing is required — upgrade normally. Read on if you pointed MCP clients
 at `/mcp/` to work around a redirect, if a proxy on the query-server pod's
@@ -2158,7 +2294,9 @@ repository once (nothing is re-embedded); see *What changed*.
 - After the first pass that follows the upgrade, the indexer log has no
   `exceeds btree version 4 maximum 2704` error.
 
-## v0.1.50 — enterprise lookup: `membersOnly` dropped
+## v0.1.50
+
+- Enterprise lookup: `membersOnly` dropped.
 
 Applies if any instance maps identities through the **enterprise lookup**
 (github.com enterprise-level, or GHES with `enterpriseSlug`). Nothing is
@@ -2188,7 +2326,9 @@ A linked engineer's private-repo search returns results, and the audit
 stream's `denied_by_reason` no longer counts the whole population under
 `unmapped` on the enterprise-lookup instance.
 
-## v0.1.49 — GHES mirrored mapping: the enterprise lookup route
+## v0.1.49
+
+- GHES mirrored mapping: the enterprise lookup route.
 
 Applies if a GHES instance runs `codeHostMirrored`. Nothing is required —
 existing routes behave exactly as before; this release adds a route.
@@ -2231,7 +2371,9 @@ explanation and the two-step pre-flight that now catches it).
 `ccx repos` as a mapped engineer lists their private repos; the audit
 stream's `reason: unmapped` entries for known-linked engineers disappear.
 
-## v0.1.48 — Python qualified names lose a stray directory prefix
+## v0.1.48
+
+- Python qualified names lose a stray directory prefix.
 
 Applies when upgrading from v0.1.47 or earlier. It matters if you use
 `ccx defs` / `ccx refs` on Python code; nothing is needed before the upgrade.
@@ -2299,7 +2441,10 @@ The qualified name starts `python:mypkg.`. A module your code imports through
 `src` itself, such as a fixture imported as `src.app`, keeps `src.`: that is
 its import path.
 
-## v0.1.45 — `ccx query` is now `ccx ask`; log severity means something
+## v0.1.45
+
+- `ccx query` is now `ccx ask`.
+- Log severity means something.
 
 Applies when upgrading from v0.1.44 or earlier, to every deployment. Nothing
 to do at upgrade time; read the first part if anyone types or scripts the
@@ -2363,7 +2508,9 @@ A healthy deployment returns nothing, while a query for `severity=INFO` shows
 the audit events and access lines. Adjust the query to your log store; the
 principle is that a served request is no longer an error.
 
-## v0.1.44 — Insights prices model calls only
+## v0.1.44
+
+- Insights prices model calls only.
 
 Applies when upgrading from v0.1.43 or earlier, to every deployment with
 Insights enabled. The one step below is needed only if you configured a rate
@@ -2403,7 +2550,9 @@ ccx usage overview --range 30d
 The tile reads *Estimated model cost*. If the range reaches before the day
 analytics was enabled, a *data since* note follows the window line.
 
-## v0.1.41 — the symbol index finds more references, and Python names change shape
+## v0.1.41
+
+- The symbol index finds more references, and Python names change shape.
 
 Applies when upgrading from v0.1.40 or earlier.
 
@@ -2473,7 +2622,9 @@ ccx defs <function-name>
 
 The headline's qualified name now carries the package's full import path.
 
-## v0.1.39 — one owner per database schema
+## v0.1.39
+
+- One owner per database schema.
 
 Applies when upgrading from v0.1.38 or earlier.
 
