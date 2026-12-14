@@ -38,6 +38,37 @@ to. [rollout.md](rollout.md) covers keeping a whole team current.
   changed, what to do (before or after the command), how to verify, and what
   is optional.
 
+## v0.1.91
+
+- The indexer's memory no longer steps up after large symbol steps (cocoindex-plus 1.4.1).
+- The first pass redoes nothing.
+
+Nothing is required, and the first indexing pass after the upgrade redoes
+nothing. The memory the indexer keeps after a heap trim stays level after
+large symbol steps instead of stepping up with each one; if you set
+`COCOINDEX_PG_POOL_MAX_SIZE` to contain that growth, remove it after the
+upgrade ([below](#the-indexers-memory-no-longer-steps-up-after-large-symbol-steps)).
+Upgrade the CLI with the server, as always.
+
+### The indexer's memory no longer steps up after large symbol steps
+
+- **What changed.** The indexer keeps its own bookkeeping in Postgres over a
+  pool of 64 connections, and each connection kept a buffer as large as the
+  biggest write it had ever carried. A symbol step that resolves tens of
+  thousands of modules writes hundreds of MiB at once, so after each large
+  step the memory left after a heap trim rose, about 0.1 GiB per 10,000
+  modules resolved, until most connections held such a buffer. This release
+  writes in pieces of at most 1 MiB and closes a connection that carried a
+  larger one, so each connection keeps about 2 MiB (cocoindex-plus 1.4.1).
+  The first pass after the upgrade redoes nothing.
+- **What to do.** Nothing. If you set `COCOINDEX_PG_POOL_MAX_SIZE` through
+  `indexer.extraEnv` to contain this growth, remove it after the upgrade:
+  the indexing engine's write-heavy passes are limited by a pool smaller
+  than its default of 64.
+- **Verify.** The figure in the indexer's `No repo refresh in flight; heap
+  trimmed from … to …` lines stays level after large symbol steps
+  (`symbol graph: … resolved N of M modules`) instead of stepping up.
+
 ## v0.1.90
 
 - The indexer's memory no longer climbs from one repository refresh to the next (cocoindex-plus 1.4.0).

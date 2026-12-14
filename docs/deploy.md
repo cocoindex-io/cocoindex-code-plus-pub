@@ -938,6 +938,14 @@ figure to the step's then.
   350 repositories on the default interval) until the indexer reached its
   limit and restarted. A longer `indexer.repoRefreshIntervalSeconds` slows
   that climb on those versions; upgrading ends it.
+- **A large symbol step leaves nothing behind** (from 0.1.91). Up to 0.1.90
+  each of the indexer's 64 state-store connections kept a buffer as large as
+  the biggest write it had carried, and a symbol step that resolves tens of
+  thousands of modules writes hundreds of MiB at once. The figure after a
+  heap trim therefore stepped up after large symbol steps, about 0.1 GiB per
+  10,000 modules resolved, until most connections held one. Setting
+  `COCOINDEX_PG_POOL_MAX_SIZE` lower through `indexer.extraEnv` bounds that
+  on those versions, at some cost in indexing speed; upgrading ends it.
 
 Where the walk's memory goes:
 
