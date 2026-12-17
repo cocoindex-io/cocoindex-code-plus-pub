@@ -3,7 +3,9 @@
 `ccx` is the client engineers and coding agents use to query an indexed
 codebase from a workstation, CI, or an agent sandbox. It talks to a query server
 that your platform team has deployed ([deploy.md](deploy.md)); the CLI itself
-holds no index and needs no license.
+holds no index and needs no license. New to the product? The
+[overview](overview.md) explains what the index holds and how a query is
+scoped.
 
 ## Install
 
@@ -324,7 +326,10 @@ omit it, the CLI uses **your checked-out branch** if that branch is indexed
 (including its `origin` upstream when the local name differs), else the repo's
 **default branch** (an explicit `--repo` always gets that repo's default
 branch); it prints a `Using git ref …` note to stderr so you always
-know which ref answered. `ccx git-refs` lists what's indexed.
+know which ref answered. If neither your checked-out branch nor the default
+branch is indexed, the repo's only indexed ref answers; with several refs
+indexed, the command fails and asks you to name one. `ccx git-refs` lists
+what's indexed.
 
 Similarly, when you run `search` or `grep` from a **subdirectory** of the
 checkout (and gave no `--path`), results are scoped to that subtree — the note
@@ -840,6 +845,9 @@ has been checked against the repositories in question.
   ```bash
   npx skills remove ccx -g
   ```
+
+  (Copied by hand instead: delete the `ccx` folder from each agent's skills
+  directory.)
 
 - **Getting an agent to reach for `ccx` unprompted** — an agent decides from
   the skill's description whether a task needs it, and leans toward its

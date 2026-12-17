@@ -18,7 +18,9 @@ CocoIndex operates no service in the data path and receives no customer
 data. There is no telemetry or crash reporting in the shipped product, and
 no analytics that leave your deployment: the optional usage dashboards
 ([ccx Insights](insights.md)) are computed from, and stored in, your own
-database.
+database. The indexer's operational metrics leave it only if you configure
+[metrics export](deploy.md#metrics-export-opentelemetry), and then only to
+the endpoint you name.
 
 ## What the product stores (in *your* database)
 
@@ -116,6 +118,7 @@ its own, under either mode:
 | Completion provider for [agentic query](deploy.md#agentic-query) (your account & API key; LiteLLM) — **off by default** | query time, only while `agentQuery.enabled` | per query: the caller's question, the tool schemas, the source snippets the agent chooses to read, and that request's conversation history. With the [answer cache](deploy.md#answer-cache-optional) on, also a small separate completion per question: the new question plus the text of up to five stored questions nearest to it — asked about the same repositories, by any caller — so the model can judge whether the new question repeats one of them, or which of them would help answer it; no stored answer or source accompanies them | Nothing is sent until you turn it on. The model is operator configuration, never caller-selected; its credentials reach the **query server only**, never the indexer (`agentQuery.secretEnv` / `existingSecret`). Any tool-calling LiteLLM model works, including one you host in-VPC |
 | `api.keygen.sh` (optional) | license validation (online mode only): at a process start that has no answer cached within the last 24 hours — in a cluster, every container start ([details](deploy.md#license-key)) | the license key string — nothing else | Use the **offline signed key** → no license egress at all |
 | Your code hosts (GitHub/GitLab) — on GitHub.com both `api.github.com` and `github.com`, the git endpoint the indexer lists each repository's branches and tags from | indexing — **and at query time under `codeHostMirrored`** (short-TTL cached) | repo content at index time; **identity and permission lookups only** at query time — never repo content | Your tokens, your scope |
+| Your metrics store, the OTLP endpoint you name ([metrics export](deploy.md#metrics-export-opentelemetry)) — **off by default** | while the indexer runs, only with `metrics.otlp.endpoint` set | the indexer's measurements: counts, durations and failures per pipeline component. The series carry **repository names** | Nothing is sent until you name an endpoint. A collector inside your network keeps it there; pointing it at a hosted store is a data-sharing decision |
 | Your IdP / authorization server (under `auth.mode: oidc`) | query-server startup + cached refresh | **fetches only**: OIDC discovery + the JWKS public keys — no customer data is sent | It's your IdP; a self-managed one keeps this in-VPC (private CA via `auth.oidc.caBundleSecret`) |
 
 Nothing else — including third-party libraries: the shipped images pin

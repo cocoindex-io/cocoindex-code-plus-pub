@@ -2,7 +2,9 @@
 
 Self-host the backend (the indexer and query server) on Kubernetes with the
 `cocoindex-code-plus` Helm chart. For instructions on querying an existing
-deployment, see [cli.md](cli.md).
+deployment, see [cli.md](cli.md). New to the product? The
+[overview](overview.md) explains its parts and the concepts this guide
+assumes.
 
 ## What gets deployed
 
@@ -161,20 +163,29 @@ reads *before* it has a credential. Swagger/ReDoc are not served at all.
   additionally requires granting each new repo to the installation. A GitLab instance authenticates with a
   **token** (**read access**: `read_api` / `read_repository` on the same
   repos) held in a Secret. One deployment can span several instances at once.
-- For production: an **external Postgres with pgvector** (e.g. Cloud SQL — enable
-  the `vector` extension).
+- For production: an **external Postgres with pgvector 0.7.0 or newer** (0.8.0
+  or newer recommended; e.g. Cloud SQL — enable the `vector` extension). See
+  [pgvector version](#pgvector-version).
 
 ### Getting access
 
-Your CocoIndex representative provides the **CocoIndex Plus
-license key** and **image pull access** — a revocable **pull token**
-(GitHub-account read grants are possible case-by-case) — contact them to get
-set up. The pull token is the whole credential: registry auth is HTTP Basic, so
-a username field must be *present*, but GHCR identifies you by the token alone —
-pair it with any non-empty username (convention: `ccx-pull`). The Helm **chart is public**:
-released `<X.Y.Z>` versions are listed on its
+CocoIndex issues you two things when you are onboarded. Your CocoIndex
+representative provides both; contact them to get set up.
+
+- **The CocoIndex Plus license key** (`COCOINDEX_PLUS_LICENSE_KEY`, the
+  environment variable both workloads read it from): a long string beginning
+  `key/`. Where it goes: [License key](#license-key).
+- **Image pull access**: a revocable **pull token** (GitHub-account read
+  grants are possible case-by-case). The pull token is the whole credential:
+  registry auth is HTTP Basic, so a username field must be *present*, but
+  GHCR identifies you by the token alone — pair it with any non-empty
+  username (convention: `ccx-pull`). Where it goes: the pull secret in the
+  [quickstart](#quickstart-bundled-postgres-api-key-auth).
+
+Nothing else is gated. The Helm **chart is public**: released `<X.Y.Z>`
+versions are listed on its
 [GHCR package page](https://github.com/orgs/cocoindex-io/packages/container/package/charts%2Fcocoindex-code-plus),
-and `helm show values …` works with no login. Only the images are gated.
+and `helm show values …` works with no login.
 
 **Credentials at a glance** — every secret this deployment can require, and which
 component holds it. The bottom four apply only if you enable that feature.
@@ -750,6 +761,49 @@ grants, and the same hook re-applies them before every upgrade.
 > FROM pg_roles r WHERE r.rolname = 'cocoindex_server';   -- expect {pg_read_all_data}
 > ```
 
+#### pgvector version
+
+The index stores its embeddings as `halfvec`, so ccx needs **pgvector 0.7.0
+or newer**; 0.8.0 or newer is recommended (see
+[Postgres memory sizing](#postgres-memory-sizing)). The bundled Postgres
+image already ships a current pgvector.
+
+**Keep the server's pgvector in step with the database's extension.** Two
+versions are involved: the one this database's `vector` extension records,
+and the one installed on the database server. When the server's is older,
+every new connection fails on the index's embeddings. This happens when a
+distribution package is installed or updated over a newer build (Ubuntu
+24.04's `postgresql-16-pgvector` is 0.6.0). To prevent it:
+
+- install pgvector from the PostgreSQL project's own packages
+  (apt.postgresql.org / yum.postgresql.org) at 0.8 or newer, or
+- if you build pgvector yourself, hold the distribution package
+  (`apt-mark hold postgresql-16-pgvector`) so an unattended update cannot
+  replace your build.
+
+To compare the two, run in the target database:
+
+```sql
+SELECT extversion FROM pg_extension WHERE extname = 'vector';               -- the extension's
+SELECT default_version FROM pg_available_extensions WHERE name = 'vector';  -- the server's
+```
+
+The second must not be older than the first.
+
+**What ccx does when they disagree.** The query server and the indexer check
+every database connection they open:
+
+- At startup, either one refuses to start and logs the reason: the versions
+  it found and the fix.
+- A running query server answers each affected request with `HTTP 503` and
+  error code `pgvector_unavailable`, with the same reason. The CLI prints it as
+  `[pgvector_unavailable] …`.
+- The fix is to install pgvector at the extension's version or newer on the
+  database server. If the extension itself is older than 0.7.0, also run
+  `ALTER EXTENSION vector UPDATE;` in the target database. Connections opened
+  after that load the new library, so a running query server recovers by
+  itself and a stopped component starts on its next restart.
+
 ### Database TLS
 
 *(Applies to releases from **0.1.20**. Earlier releases could not negotiate
@@ -827,7 +881,8 @@ seconds. Rules of thumb:
   the pod, so set `database.bundled.resources` accordingly.
 - **External / Cloud SQL:** set the `shared_buffers` / `effective_cache_size`
   flags on the instance with the same sizing.
-- **pgvector 0.8.0 or newer** on an external database: the query server uses
+- **pgvector 0.8.0 or newer** on an external database (0.7.0 is the minimum,
+  see [pgvector version](#pgvector-version)): the query server uses
   its iterative HNSW scans so a search scoped by `paths`, `languages` or a ref
   still fills `top_k` results. On an older pgvector a scoped search can
   return fewer results (the server logs this once at its first search).

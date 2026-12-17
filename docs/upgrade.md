@@ -38,6 +38,47 @@ to. [rollout.md](rollout.md) covers keeping a whole team current.
   changed, what to do (before or after the command), how to verify, and what
   is optional.
 
+## v0.1.92
+
+- The query server and the indexer check the database's pgvector on every connection and refuse one that cannot serve the index (`pgvector_unavailable`).
+- The first pass redoes nothing.
+
+Before the upgrade, compare the pgvector installed on your database server
+with the version your database's `vector` extension records
+([below](#a-pgvector-that-cannot-serve-the-index-is-named-not-a-500)). When
+the server's is 0.7.0 or newer and not older than the extension's, which is
+the normal state, nothing is required. When it is older, this release's
+query server and indexer refuse to start, also on a deployment whose
+semantic search works today. The first indexing pass after the upgrade redoes
+nothing. Upgrade the CLI with the server, as always.
+
+### A pgvector that cannot serve the index is named, not a 500
+
+- **What changed.** The index stores its embeddings as `halfvec`, so ccx
+  needs pgvector 0.7.0 or newer. It also needs the pgvector installed on the
+  database server to be no older than the version the database's `vector`
+  extension records. The query server and the indexer now check both on
+  every database connection.
+  - At startup, a failed check stops either component, and the log names the
+    versions found and the fix.
+  - On a running query server, each affected request answers `HTTP 503` with
+    error code `pgvector_unavailable` and the same reason, where it used to
+    answer `HTTP 500`. The CLI prints `[pgvector_unavailable] …`.
+- **What to do.** Before the upgrade, run the two statements under *Verify*.
+  - When the server's version is 0.7.0 or newer and not older than the
+    extension's, do nothing.
+  - Otherwise, first install pgvector at the extension's version or newer on
+    the database server, and keep a distribution package from replacing a
+    newer build, as the deploy guide's
+    [pgvector version](deploy.md#pgvector-version) section describes. The
+    check compares versions, so it also refuses a database where the
+    server's pgvector is older than the extension's but semantic search
+    still works.
+- **Verify.** In the target database, `SELECT default_version FROM
+  pg_available_extensions WHERE name = 'vector'` is not older than `SELECT
+  extversion FROM pg_extension WHERE extname = 'vector'`, and the query server
+  starts.
+
 ## v0.1.91
 
 - The indexer's memory no longer steps up after large symbol steps (cocoindex-plus 1.4.1).
