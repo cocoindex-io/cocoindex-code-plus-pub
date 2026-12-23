@@ -285,9 +285,20 @@ usageAnalytics:
 
 Every key is optional; unset ones keep the built-in illustrative value. The
 sheet is validated at startup, so a typo or a non-positive number fails there
-rather than rendering a nonsense figure. Set `embedding_per_mtok` to your
+rather than rendering a nonsense figure. It is read at startup only, so a
+change to it restarts the query server on the next `helm upgrade`. Set `embedding_per_mtok` to your
 embedding model's price per million tokens: the illustrative 0.13 is a large
 model's list price, and a small one costs several times less.
+
+**A daily budget needs the two agent prices.** `agentQuery.dailyBudget`
+([deploy.md](deploy.md#daily-budget)) is priced from this sheet:
+
+- **`agent_input_per_mtok` and `agent_output_per_mtok` are then required.**
+  The illustrative values never price a budget; the chart refuses to render
+  one without both keys, and the query server refuses to start.
+- **The sheet does not need Insights.** It is written and read whenever
+  `usageAnalytics.rates` is set, with `usageAnalytics.enabled` true or
+  false.
 
 Only consumption the product metered is priced — agent tokens and embedding
 work. **Compute and storage are your cloud bill** and have no keys here:

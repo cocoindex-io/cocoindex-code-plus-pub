@@ -624,7 +624,7 @@ provide it; **default** = sensible default, leave alone unless noted;
 | **Files in flight** | `indexer.maxFilesInFlight`, `indexer.maxBytesInFlight` | default (256 files, 64 MiB) | how many files, and how many bytes of source, the indexer works on at once, from parsing until their last chunk is embedded. Lower them if a first pass runs out of memory — see [Indexer memory sizing](#indexer-memory-sizing) |
 | **Symbol index** | `indexer.symbolIndex.{enabled,maxFilesPerGitRef,maxIrBytesPerGitRef,resolveTimeoutSeconds,reuseMaxAgeSeconds,maxConcurrentResolves}` | default (on; 50 000 files / 1 GiB per ref; 30 min per resolve; files re-checked daily; one symbol step at a time) | the graph behind `ccx defs`/`refs`. Unset keys use the indexer's own defaults. **`enabled: false` reclaims the storage rather than pausing** — re-enabling re-extracts everything; see [Symbol index](#symbol-index) |
 | **Timeouts & load** | `queryServer.{requestDeadlineSeconds,maxConcurrentRequests}`, `queryServer.ingress.timeoutSeconds` | default (60 / 64 / 75) | the server's per-request deadline and admission cap, and the ingress budget — see [Timeout chain](#timeout-chain) |
-| **Agentic query** | `agentQuery.{enabled,model,reasoningEffort,selectorReasoningEffort,effort.*,contextWindowTokens,maxOutputTokens,maxConcurrentRequests,maxConcurrentRequestsPerPrincipal,busyRetryAfterSeconds,maxConcurrentModelCalls,modelCallTimeoutSeconds,grepCallBudgetSeconds,secretEnv,existingSecret,cache.*}` | default (**off**) | `ccx ask` / MCP `ask_codebase`. **Enabling sends questions and read source snippets to your model provider** — `model` is then required, and some models need `reasoningEffort` set to use tools at all. Requires a larger `queryServer.ingress.timeoutSeconds` (the chart enforces it). See [Agentic query](#agentic-query) |
+| **Agentic query** | `agentQuery.{enabled,model,reasoningEffort,selectorReasoningEffort,effort.*,contextWindowTokens,maxOutputTokens,maxConcurrentRequests,maxConcurrentRequestsPerPrincipal,busyRetryAfterSeconds,maxConcurrentModelCalls,modelCallTimeoutSeconds,grepCallBudgetSeconds,dailyBudget,secretEnv,existingSecret,schema,cache.*}` | default (**off**) | `ccx ask` / MCP `ask_codebase`. **Enabling sends questions and read source snippets to your model provider** — `model` is then required, and some models need `reasoningEffort` set to use tools at all. Requires a larger `queryServer.ingress.timeoutSeconds` (the chart enforces it). See [Agentic query](#agentic-query) |
 
 ### Secrets: inline or existingSecret
 
@@ -698,9 +698,9 @@ database:
 
 **Give the query server its own role** (recommended for production): the
 indexer needs the writer credential; the query server reads the index and
-writes only the schemas it owns (the answer cache, usage analytics), never the
-index. Name roles after what connects — `cocoindex_server` is the chart's
-bundled default and the name in the example. Create it with read on
+writes only the schemas it owns (the agentic query's, and usage analytics'),
+never the index. Name roles after what connects — `cocoindex_server` is the
+chart's bundled default and the name in the example. Create it with read on
 everything:
 
 ```sql
@@ -717,8 +717,8 @@ provisioning (see [Postgres memory sizing](#postgres-memory-sizing) and
 
 **Then run the one-time role setup** — two statements, once, as the database
 admin. They are everything a deployment ever needs in the database beyond the
-roles themselves: every schema a feature adds (the answer cache, usage
-analytics) is created at startup by the component that owns it. Here and in
+roles themselves: every schema a feature adds (the agentic query's, and usage
+analytics') is created at startup by the component that owns it. Here and in
 every other guide, the statements use the chart's default role names —
 `cocoindex_server` for the role the query server connects as (created
 above) and `cocoindex` for the role the indexer connects as — and `<db>`
@@ -1360,6 +1360,7 @@ agentQuery:
   deadline — see [Timeout chain](#timeout-chain).
 - **Cost is bounded per request, by effort level.** See
   [Effort levels](#effort-levels) below.
+- **Cost can be bounded per day.** See [Daily budget](#daily-budget) below.
 - **Capacity.** Each pod admits a bounded number of agentic queries, and each
   caller a bounded share of them; a caller past either gets an immediate
   retryable `503` while low-level search is unaffected. See
@@ -1469,6 +1470,105 @@ rateLimit:
   above 5 s (the grep's stop margin) and under every
   `effort.<level>.deadlineSeconds`; the server refuses to start otherwise.
 
+#### Daily budget
+
+The effort level bounds one question, and the caps above bound one caller.
+`agentQuery.dailyBudget` bounds the day: the amount of money one UTC day of
+agentic queries may spend on the completion model. It is unset by default,
+which means no budget. Set it when `ask` is open to many callers, or to the
+public.
+
+```yaml
+agentQuery:
+  dailyBudget: 10                 # in the rate sheet's currency
+usageAnalytics:
+  rates:
+    currency: USD
+    agent_input_per_mtok: 3.00    # your completion model, per million input tokens
+    agent_output_per_mtok: 15.00  # and per million output tokens
+```
+
+- **The two agent prices are required.** The budget is priced from the
+  [rate sheet](insights.md#rates-units-in-currency-out). The chart refuses
+  to render a budget without both prices, and the query server refuses to
+  start. `usageAnalytics.enabled` may stay `false`: the sheet is written
+  either way.
+- **Once the day's budget is spent, new agentic queries are refused** until
+  the next UTC midnight: new questions, follow-ups, and questions whose
+  answer is stored. Search, grep and every other command and tool keep
+  working. Agentic queries reopen within a few seconds after midnight.
+- **A refusal is `HTTP 503` with code `agent_query_over_budget`** and a
+  `Retry-After` header that runs to the next UTC midnight. The message
+  states that time and no amount. The MCP tool error carries the same wait
+  as `retry_after_seconds`, and `ccx ask` prints it. `agent_query_busy` is a
+  `503` with `Retry-After` too, so a client tells the two apart by the code.
+- **One budget for the whole deployment, shared and not divided.** Every
+  caller, on every pod, draws on the same total; there is no budget per
+  caller. How much of the day one caller can take is set by how fast it may
+  ask: the rate limit and the concurrency caps above. Tighten those if one
+  caller should not use up the day for the others.
+
+##### What is counted
+
+Every model call an agentic query makes: its turns, its helper
+sub-investigations, its retries, and the answer cache's own call. Embeddings
+are not counted. The total is counted high, so the budget is reached before
+your provider's bill reaches the same figure:
+
+- **A call whose usage never arrived** (a reply without usage, a timeout, a
+  caller who left while the provider was working) is counted at its whole
+  input and the whole `agentQuery.maxOutputTokens`.
+- **Input the provider served from its prompt cache** is priced at the full
+  input price.
+- **A call the provider answered with an error,** or that never connected,
+  is counted at nothing, so a provider outage does not spend the day.
+
+##### How far the day can pass the budget
+
+A query that was admitted finishes, so the day can end above the budget, by
+two bounded amounts:
+
+- **The queries running when the budget is reached:** at most
+  `maxConcurrentRequests` on each pod, each bounded by its
+  [effort level](#effort-levels).
+- **What the pods admit in the few seconds** before each reads the others'
+  spend.
+
+To keep the bill under a figure, set the budget below it by that margin.
+
+##### Where the total lives, and what the log says
+
+- **One table, `model_budget_day`,** with one row per UTC day, holding
+  tokens. It is in the schema `agentQuery.schema` names (default
+  `ccx_agentic`), with the answer cache on or off. The query server creates
+  it at startup under the
+  [one-time role setup](#production-postgres-cloud-sql--external); nothing
+  else is provisioned. It survives restarts and upgrades.
+- **Prices apply when the total is compared.** A changed price restarts the
+  query server on the next `helm upgrade`, and the whole day is priced at
+  the new rates from then.
+- **Turning the budget on takes effect as the rollout completes.** Pods
+  still on the old settings neither count nor refuse.
+- **Two warning lines a day at most,** each logged once for the deployment,
+  however many pods run. Alert on the first to hear before callers are
+  refused, and on the second to know that they are
+  ([Alerting](#alerting)):
+
+  ```text
+  agentic query daily budget: 80% passed for 2030-01-15 (UTC): 8.02 of 10.00 USD spent, 0 attempt(s) charged without provider usage
+  agentic query daily budget: 100% passed for 2030-01-15 (UTC): 10.04 of 10.00 USD spent, 0 attempt(s) charged without provider usage; agentic queries are refused until the next UTC day
+  ```
+
+- **Raising the budget does not bring a line back that day.** A line the day
+  has already logged is not logged again until the next UTC day. If you raise
+  the budget after the 100% line, no line and no alert tells you when the new
+  budget is spent; `ccx ask` is refused again.
+- **A count of attempts "charged without provider usage" that grows fast**
+  says the provider is timing out, and the budget is being spent faster
+  than the bill.
+- **A line at startup** states the budget and what the day has spent so far.
+  After a raise, it shows the new budget and how much of it is already spent.
+
 #### Answer cache (optional)
 
 `agentQuery.cache.enabled` lets the server reuse work across requests: a
@@ -1481,19 +1581,21 @@ with the near answer as a starting point rather than as the answer.
 
 ```yaml
 agentQuery:
+  # The schema the query server owns and writes for the agentic query. The
+  # daily budget's table lives in it too.
+  schema: ccx_agentic
   cache:
     enabled: true
-    # The one schema the query server owns and writes.
-    schema: ccx_agentic
     # Days since an answer was created or last served before it is removed.
     retentionDays: 30
 ```
 
 What to know before you turn it on:
 
-- **The query server becomes a writer — of a schema it owns.** It creates
-  `agentQuery.cache.schema` and its tables at startup; your index schemas keep
-  their read-only grants. Nothing is provisioned per feature: the
+- **Like a [daily budget](#daily-budget), the cache makes the query server
+  a writer — of a schema it owns.** It creates the schema `agentQuery.schema`
+  names and its tables at startup; your index schemas keep their read-only
+  grants. Nothing is provisioned per feature: the
   [one-time role setup](#production-postgres-cloud-sql--external) (`CREATE`
   on the database for the query role) is all it needs, and the bundled
   database already has it. A deployment that would rather not grant `CREATE`
@@ -1542,8 +1644,10 @@ What to know before you turn it on:
       python -m cocoindex_code_plus.query_server.agentic.cache.purge \
       --repo acme/service --dry-run   # drop --dry-run to apply
 
-  # Start over — drop the cache's tables, KEEP the schema. The query
-  # server's role owns the tables and rebuilds them at next startup. (With
+  # Start over — drop the cache's tables, KEEP the schema and the daily
+  # budget's table, model_budget_day: without it the day's spend is
+  # forgotten, and the day can spend the budget again. The query server's
+  # role owns the tables and rebuilds them at next startup. (With
   # the one-time role setup in place it could re-create the schema too; a
   # deployment that pre-created the schema instead cannot, so dropping only
   # the tables is the command that works everywhere. Upgrades never need
@@ -1551,6 +1655,7 @@ What to know before you turn it on:
   # answers when the change allows and rebuilding them itself when not.)
   psql -c "DO \$\$ DECLARE t text; BEGIN
     FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'ccx_agentic'
+      AND tablename <> 'model_budget_day'
     LOOP EXECUTE format('DROP TABLE IF EXISTS ccx_agentic.%I CASCADE', t); END LOOP;
   END \$\$;"
   ```
@@ -1775,6 +1880,7 @@ queryServer:
       networking.gke.io/managed-certificates: ccx-cert
       kubernetes.io/ingress.global-static-ip-name: ccx-ip
       kubernetes.io/ingress.allow-http: "false"   # step 4 — add once the cert is Active
+    sslPolicy: ccx-restricted-tls   # step 5 — TLS 1.2+ with strong ciphers only
   publicUrl: https://ccx.example.com   # must match `host` (origin-only)
 ```
 
@@ -1811,6 +1917,21 @@ minutes after DNS propagates. Check with
    Leave the annotation out of the first install: GKE accepts it beside a
    managed certificate only once the load balancer is programmed.
    Certificate renewal needs port 443 only.
+5. **Refuse TLS below 1.2.** Without an SSL policy the load balancer accepts
+   TLS 1.0 and CBC cipher suites, which security scans report on every host.
+   Create a policy once per project, before the install that references it,
+   then name it in `queryServer.ingress.sslPolicy`:
+
+   ```bash
+   gcloud compute ssl-policies create ccx-restricted-tls --global \
+     --profile RESTRICTED --min-tls-version 1.2
+   ```
+
+   The chart renders a `FrontendConfig` carrying the policy and attaches it to
+   the Ingress. The value works only with `className: gce`: the chart refuses
+   to render it with any other class, because GKE's internal load balancer
+   and other ingress controllers would ignore it. The `ccx` CLI and current
+   browsers all speak TLS 1.2 or newer.
 
 **Browser-based MCP clients.** `/mcp` validates the `Origin` header (required
 by the MCP transport spec): a request carrying an `Origin` that isn't
@@ -2741,6 +2862,7 @@ already run:
 | The workloads stay up | a container restarts, or a Deployment stays below its desired available replicas for 15 minutes | crash loops, OOM kills, pods that never become Ready |
 | The indexer applies what it reads | any indexer line contains `component build failed` | a refresh that fails part of the index while the pod stays Ready; its failing branches and tags stay unconfirmed for the answer cache |
 | The query server reports no errors | a query-server line logged at `ERROR` or `CRITICAL` | failures behind requests, such as the IdP's signing keys becoming unreachable |
+| The day's agentic-query budget holds (with a [daily budget](#daily-budget) set) | a query-server line contains `agentic query daily budget: 80% passed`, and another alert on `agentic query daily budget: 100% passed` | a day of questions about to be refused, then refused until the next UTC midnight |
 | Every repository keeps refreshing (with [metrics export](#metrics-export-opentelemetry) on) | `sum by (stats_group) (increase(cocoindex_component_runs_total{processor="process_git_ref"}[30m])) == 0` for a repository's stats group | refreshes that run but never finish — a stuck resolve, a provider outage the retries hide |
 
 - **Match the level word, not the severity.** Warnings share standard error

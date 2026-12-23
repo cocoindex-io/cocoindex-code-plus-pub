@@ -38,6 +38,136 @@ to. [rollout.md](rollout.md) covers keeping a whole team current.
   changed, what to do (before or after the command), how to verify, and what
   is optional.
 
+## v0.1.93
+
+- `agentQuery.dailyBudget` caps what a day of agentic queries spends on the model; `usageAnalytics.rates` is no longer ignored while usage analytics is off.
+- `agentQuery.cache.schema` is renamed to `agentQuery.schema`; the chart refuses the old value.
+- `queryServer.ingress.sslPolicy` attaches a GCP SSL policy to the GKE load balancer, so it can refuse TLS below 1.2.
+- The first pass redoes nothing.
+
+Two things can be required. **If your values set `usageAnalytics.rates`
+while `usageAnalytics.enabled` is `false`, check those rates before you
+upgrade**: the query server now reads them, and an unknown key or a number
+that is not positive stops the new pods from starting
+([below](#a-daily-budget-for-agentic-queries-the-rates-are-read-with-usage-analytics-off-too)).
+**If your values set `agentQuery.cache.schema`, move its name to
+`agentQuery.schema` in the `helm upgrade` that brings this release**: the
+chart refuses to render the old value, and the query server refuses the old
+variable `CCX_AGENT_QUERY_CACHE_DB_SCHEMA`
+([below](#agentquerycacheschema-is-renamed-to-agentqueryschema)). The first
+indexing pass after the upgrade redoes nothing. From this release a change to
+`usageAnalytics.rates` restarts the query server. A daily budget and an SSL
+policy ([below](#an-ssl-policy-for-the-gke-load-balancer)) are optional and
+off by default; with a budget set, a script that reads error codes can get
+`agent_query_over_budget` (`HTTP 503`, with a `Retry-After`) once the day
+has spent it. Upgrade the CLI with the server, as always.
+
+### A daily budget for agentic queries; the rates are read with usage analytics off too
+
+- **What changed.**
+  - **A new, optional value: `agentQuery.dailyBudget`.** It is the amount
+    one UTC day of agentic queries may spend on the completion model, in
+    the rate sheet's currency. Once the day has spent it, new agentic
+    queries get `HTTP 503` with the new code `agent_query_over_budget` and
+    a `Retry-After` that runs to the next UTC midnight; search and every
+    other operation keep working. Unset, the default, nothing changes. A
+    budget requires `usageAnalytics.rates.agent_input_per_mtok` and
+    `agent_output_per_mtok`: the chart refuses to render without them.
+    With a budget the query server creates one table, `model_budget_day`,
+    in the schema `agentQuery.schema` names, with the answer cache on or
+    off.
+  - **The chart now always passes `usageAnalytics.rates` to the query
+    server.** Until this release it ignored the rates unless
+    `usageAnalytics.enabled` was `true`. The budget is priced from them,
+    and a deployment may set a budget without usage analytics.
+  - **A change to `usageAnalytics.rates` now restarts the query server**
+    on `helm upgrade`. Until this release the pods kept the rates they had
+    read at startup until something else restarted them.
+- **What to do.** Nothing, unless your values set `usageAnalytics.rates`
+  while `usageAnalytics.enabled` is `false`. The query server then reads
+  those rates for the first time and checks them at startup. Rates with an
+  unknown key, or with a number that is not positive, stop the new pods
+  from starting, with a message that names the key. Before you upgrade,
+  check the rates against the keys in the Insights guide's
+  [Rates](insights.md#rates-units-in-currency-out) section, or remove them.
+  To set a budget, see the deploy guide's
+  [Daily budget](deploy.md#daily-budget) section.
+- **Verify.** With `rates` set, the query server's ConfigMap carries
+  `CCX_USAGE_RATES_FILE` and the pod starts. With a budget set, the query
+  server logs `agentic query daily budget: <amount> <currency> a UTC day`
+  at startup.
+
+### `agentQuery.cache.schema` is renamed to `agentQuery.schema`
+
+- **What changed.** The schema the query server owns for the agentic query
+  holds the answer cache's tables and, with a daily budget, the budget's
+  table. The value that names it therefore moved out of `cache`:
+  `agentQuery.cache.schema` is now `agentQuery.schema`. The default is still
+  `ccx_agentic`, and no table moves.
+  - **The chart refuses to render** while `agentQuery.cache.schema` is set,
+    whatever its value, with a message that names `agentQuery.schema`.
+  - **The variable changed with it,** from `CCX_AGENT_QUERY_CACHE_DB_SCHEMA`
+    to `CCX_AGENT_QUERY_DB_SCHEMA`. The query server refuses to start while
+    the old variable is set, and so do the answer cache's `gc`, `purge` and
+    `backfill` commands.
+- **What to do.** Nothing, unless your values set `agentQuery.cache.schema`.
+  Then set `agentQuery.schema` to the same name and remove
+  `agentQuery.cache.schema`, in the same `helm upgrade` that brings this
+  release. Do not apply the new values to the previous chart: it does not
+  read `agentQuery.schema`, so the query server would start on
+  `ccx_agentic`.
+
+  ```yaml
+  agentQuery:
+    schema: other_schema   # the name you had under cache.schema
+    cache:
+      enabled: true
+  ```
+
+  If you set `CCX_AGENT_QUERY_CACHE_DB_SCHEMA` yourself, in
+  `queryServer.extraEnv` or in a deployment without the chart, rename it to
+  `CCX_AGENT_QUERY_DB_SCHEMA` in the same step.
+- **Verify.** Where the answer cache is on or a daily budget is set, the
+  query server's ConfigMap carries `CCX_AGENT_QUERY_DB_SCHEMA` with your
+  schema's name, and the pod starts. Stored answers and the day's total are
+  where they were.
+
+### An SSL policy for the GKE load balancer
+
+- **What changed.** A new, optional value: `queryServer.ingress.sslPolicy`.
+  It names a Compute Engine SSL policy, and on `className: gce` the chart
+  renders a `FrontendConfig` carrying it plus the Ingress annotation that
+  attaches it. Unset, the default, nothing changes: the load balancer keeps
+  GCP's default profile, which accepts TLS 1.0 and CBC cipher suites. With
+  any other `className` the chart refuses to render the value, because GKE's
+  internal load balancer and other ingress controllers would ignore it.
+- **What to do.** Nothing is required. To refuse old TLS versions, create a
+  policy once per project, then set the value and upgrade:
+
+  ```bash
+  gcloud compute ssl-policies create ccx-restricted-tls --global \
+    --profile RESTRICTED --min-tls-version 1.2
+  ```
+
+  ```yaml
+  queryServer:
+    ingress:
+      sslPolicy: ccx-restricted-tls
+  ```
+
+  If your values already attach a FrontendConfig of your own through
+  `queryServer.ingress.annotations`, keep it and add `sslPolicy` to it
+  instead: the chart refuses both at once.
+- **Verify.** A TLS 1.1 handshake fails and a TLS 1.2 one succeeds. OpenSSL 3
+  needs `@SECLEVEL=0` to offer TLS 1.1 at all:
+
+  ```bash
+  openssl s_client -connect ccx.example.com:443 -servername ccx.example.com \
+    -tls1_1 -cipher 'DEFAULT@SECLEVEL=0' </dev/null   # handshake failure
+  openssl s_client -connect ccx.example.com:443 -servername ccx.example.com \
+    -tls1_2 </dev/null                                 # connects
+  ```
+
 ## v0.1.92
 
 - The query server and the indexer check the database's pgvector on every connection and refuse one that cannot serve the index (`pgvector_unavailable`).

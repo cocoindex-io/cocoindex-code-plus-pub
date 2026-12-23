@@ -46,6 +46,11 @@ yours (your database, your logs).
   removal is per repository (the purge command) or by dropping the schema's
   tables — see the deploy guide's
   [Answer cache](deploy.md#answer-cache-optional).
+- **The agentic query's daily total** — only with `agentQuery.dailyBudget`
+  set, in the same schema as the answer cache: one row per UTC day with token counts,
+  the number of calls charged without reported usage, and timestamps. No
+  question, answer, repository or caller. See
+  [Daily budget](deploy.md#daily-budget).
 - **Usage analytics** — only under `usageAnalytics.enabled`, in its own
   schema (`ccx_usage` by default): one row per request (principal,
   operation, repository uids, status, durations, client kind and version,
